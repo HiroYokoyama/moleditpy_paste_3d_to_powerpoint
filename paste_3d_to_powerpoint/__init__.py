@@ -24,7 +24,7 @@ import sys
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "Paste 3D to PowerPoint"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.0.1"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Copy the 3D view as a native PowerPoint 3D model (Windows clipboard) "
@@ -35,7 +35,7 @@ PLUGIN_TAGS = ["File", "Visualization"]
 PLUGIN_DEPENDENCIES = ["numpy", "PySide6-Essentials", "pyvista"]
 PLUGIN_OPTIONAL_DEPENDENCIES = []
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"
-PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9, <3.15"
+PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9"
 
 COPY_LABEL = "Copy 3D to PowerPoint"
 EXPORT_LABEL = "Export 3D Scene as glTF (.glb)..."
