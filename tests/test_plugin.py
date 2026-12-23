@@ -29,7 +29,7 @@ class FakeContext:
 
 def test_metadata():
     assert plugin.PLUGIN_NAME == "Paste 3D to PowerPoint"
-    assert plugin.PLUGIN_VERSION == "1.0.2"
+    assert plugin.PLUGIN_VERSION == "1.0.3"
     assert plugin.PLUGIN_SUPPORTED_MOLEDITPY_VERSION == ">=5.0.0, <6.0.0"
     assert isinstance(plugin.PLUGIN_TAGS, list) and plugin.PLUGIN_TAGS
     assert not hasattr(plugin, "run"), "run() would add a duplicate Plugins-menu entry"
@@ -212,3 +212,47 @@ def test_copy_off_windows_does_not_promise_a_powerpoint_paste(monkeypatch, platf
     assert plugin.copy_to_powerpoint() is True
     assert "Ctrl+V" not in ctx.messages[-1]
     assert "needs Windows" in ctx.messages[-1] and "glTF (.glb)" in ctx.messages[-1]
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_added_extension_asks_before_replacing_a_file(monkeypatch, tmp_path, yes):
+    from PySide6 import QtWidgets
+
+    from paste_3d_to_powerpoint import scene_capture
+
+    plugin.initialize(FakeContext(plotter=object()))
+    monkeypatch.setattr(
+        scene_capture, "capture_scene", lambda plotter, parallel_fov_deg: _fake_scene()
+    )
+    target = tmp_path / "out.glb"
+    target.write_bytes(b"old")
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(tmp_path / "out"), "")),
+    )
+    buttons = QtWidgets.QMessageBox.StandardButton
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "question",
+        staticmethod(lambda *a, **k: buttons.Yes if yes else buttons.No),
+    )
+    assert plugin.export_glb() is yes
+    assert (target.read_bytes() == b"old") is not yes
+
+
+def test_missing_atoms_are_reported_in_a_dialog(monkeypatch):
+    from paste_3d_to_powerpoint import clipboard, scene_capture
+
+    plugin.initialize(FakeContext(plotter=object()))
+    scene = _fake_scene()
+    scene.atoms_left_out = True
+    monkeypatch.setattr(
+        scene_capture, "capture_scene", lambda plotter, parallel_fov_deg: scene
+    )
+    monkeypatch.setattr(clipboard, "copy_to_clipboard", lambda gvml, glb, image: None)
+    monkeypatch.setattr(clipboard, "screenshot_image", lambda plotter: None)
+    warnings = []
+    monkeypatch.setattr(plugin, "_warn", lambda title, msg: warnings.append(msg))
+    assert plugin.copy_to_powerpoint() is True
+    assert len(warnings) == 1 and "Large System Viewer" in warnings[0]

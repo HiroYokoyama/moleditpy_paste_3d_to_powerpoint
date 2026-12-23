@@ -14,6 +14,7 @@ Native Windows clipboard formats are reached through Qt's
 automation and no pywin32 are involved.
 """
 
+import sys
 from typing import Any, Optional
 
 GVML_FORMAT = "Art::GVML ClipFormat"
@@ -55,4 +56,11 @@ def screenshot_image(plotter: Any) -> Optional[Any]:
 def copy_to_clipboard(gvml: bytes, glb: bytes, image: Optional[Any] = None) -> None:
     from PySide6.QtWidgets import QApplication
 
-    QApplication.clipboard().setMimeData(build_mime_data(gvml, glb, image))
+    clipboard = QApplication.clipboard()
+    clipboard.setMimeData(build_mime_data(gvml, glb, image))
+    # Qt only logs it when Windows refuses the data; the caller has to know.
+    if sys.platform == "win32" and not clipboard.ownsClipboard():
+        raise RuntimeError(
+            "Windows did not accept the clipboard data. Another program may be "
+            "using the clipboard; please try again."
+        )
