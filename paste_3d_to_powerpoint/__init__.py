@@ -24,7 +24,7 @@ import sys
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "Paste 3D to PowerPoint"
-PLUGIN_VERSION = "1.0.2"
+PLUGIN_VERSION = "1.0.3"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Copy the 3D view as a native PowerPoint 3D model (Windows clipboard) "
@@ -71,9 +71,21 @@ def _warn(title: str, message: str) -> None:
     QMessageBox.warning(parent, title, message)
 
 
+def _confirm_overwrite(path: str) -> bool:
+    """Ask before replacing a file that the save dialog did not ask about."""
+    from PySide6.QtWidgets import QMessageBox
+
+    answer = QMessageBox.question(
+        _context.get_main_window() if _context is not None else None,
+        PLUGIN_NAME,
+        f"{os.path.basename(path)} already exists.\nDo you want to replace it?",
+    )
+    return answer == QMessageBox.StandardButton.Yes
+
+
 def _capture():
     """Capture the 3D view, or warn and return None."""
-    from .scene_capture import capture_scene
+    from .scene_capture import AtomsWithoutMeshError, capture_scene
 
     plotter = _context.plotter if _context is not None else None
     if plotter is None:
@@ -86,6 +98,8 @@ def _capture():
         scene = capture_scene(plotter, parallel_fov_deg=settings["parallel_fov_deg"])
         apply_line_color(scene.primitives, settings)
         return scene, plotter
+    except AtomsWithoutMeshError as exc:
+        _warn(PLUGIN_NAME, str(exc))
     except ValueError as exc:
         _warn(PLUGIN_NAME, f"{exc}\nShow a structure in the 3D view first.")
     except Exception as exc:
@@ -97,6 +111,16 @@ def _capture():
 def _skipped_note(scene) -> str:
     n = len(scene.skipped)
     return f" ({n} object(s) without a mesh were left out)" if n else ""
+
+
+def _warn_atoms_left_out(scene) -> None:
+    from .scene_capture import ATOMS_WITHOUT_MESH
+
+    if scene.atoms_left_out:
+        _warn(
+            PLUGIN_NAME,
+            f"{ATOMS_WITHOUT_MESH}\nThe 3D model contains the other objects only.",
+        )
 
 
 def copy_to_powerpoint(*_args) -> bool:
@@ -140,6 +164,7 @@ def copy_to_powerpoint(*_args) -> bool:
             "3D model copied as glTF; pasting it into PowerPoint as a 3D model needs "
             f"Windows - use {EXPORT_LABEL.rstrip('.')} instead" + _skipped_note(scene)
         )
+    _warn_atoms_left_out(scene)
     return True
 
 
@@ -169,6 +194,8 @@ def export_glb(*_args) -> bool:
         return False
     if not path.lower().endswith(".glb"):
         path += ".glb"
+        if os.path.exists(path) and not _confirm_overwrite(path):
+            return False
     scene, _plotter = _capture()
     if scene is None:
         return False
@@ -183,6 +210,7 @@ def export_glb(*_args) -> bool:
         _warn(PLUGIN_NAME, f"Could not write {path}:\n{exc}")
         return False
     _status(f"3D scene exported to {path}" + _skipped_note(scene))
+    _warn_atoms_left_out(scene)
     return True
 
 

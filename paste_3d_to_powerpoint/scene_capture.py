@@ -30,12 +30,21 @@ MAX_COLOR_GROUPS = 64
 REP_POINTS, REP_WIREFRAME, REP_SURFACE = 0, 1, 2
 INTERP_PBR = 3
 
+ATOMS_WITHOUT_MESH = (
+    "Atoms and bonds drawn by Large System Viewer have no mesh and cannot be exported."
+)
+
+
+class AtomsWithoutMeshError(ValueError):
+    """The view shows atoms, but only as a vtkMolecule, which has no mesh."""
+
 
 @dataclass
 class CapturedScene:
     primitives: List[Primitive]
     fov_deg: float
     skipped: List[str]
+    atoms_left_out: bool = False  # atoms drawn from a vtkMolecule are missing
 
 
 def _roughness_from_vtk(prop: Any) -> float:
@@ -287,6 +296,12 @@ def _split_by_color(name, pts, nrm, tris, tri_rgba, roughness, metallic, opacity
     return out
 
 
+def is_molecule_actor(actor: Any) -> bool:
+    """True for atoms and bonds drawn from a vtkMolecule (Large System Viewer)."""
+    mapper = actor.GetMapper()
+    return mapper is not None and mapper.IsA("vtkMoleculeMapper")
+
+
 def is_line_actor(actor: Any) -> bool:
     """True for actors drawn as lines (unit-cell edges, axes, wireframes)."""
     if actor.GetProperty().GetRepresentation() == REP_WIREFRAME:
@@ -386,10 +401,15 @@ def capture_scene(plotter: Any, parallel_fov_deg: float = 10.0) -> CapturedScene
     tube_radius = world_per_pixel(plotter)
     prims: List[Primitive] = []
     skipped: List[str] = []
+    atoms_left_out = False
     for i, (name, actor) in enumerate(plotter.renderer.actors.items()):
         if not isinstance(actor, vtk.vtkActor) or not actor.GetVisibility():
             continue
         if actor.GetProperty().GetOpacity() <= 0.0:
+            continue
+        if is_molecule_actor(actor):
+            skipped.append(str(name))
+            atoms_left_out = True
             continue
         try:
             got = actor_primitives(actor, f"actor{i}", tube_radius)
@@ -400,6 +420,8 @@ def capture_scene(plotter: Any, parallel_fov_deg: float = 10.0) -> CapturedScene
         if not got:
             skipped.append(str(name))
         prims.extend(got)
+    if not prims and atoms_left_out:
+        raise AtomsWithoutMeshError(ATOMS_WITHOUT_MESH)
     if not prims:
         raise ValueError("Nothing exportable is shown in the 3D view.")
 
@@ -414,4 +436,9 @@ def capture_scene(plotter: Any, parallel_fov_deg: float = 10.0) -> CapturedScene
 
     cam = plotter.renderer.GetActiveCamera()
     fov = parallel_fov_deg if cam.GetParallelProjection() else float(cam.GetViewAngle())
-    return CapturedScene(primitives=prims, fov_deg=fov, skipped=skipped)
+    return CapturedScene(
+        primitives=prims,
+        fov_deg=fov,
+        skipped=skipped,
+        atoms_left_out=atoms_left_out,
+    )

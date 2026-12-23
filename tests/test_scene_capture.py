@@ -342,3 +342,28 @@ def test_view_up_parallel_to_the_view_direction_stays_finite():
     assert rot[2] == pytest.approx([0, 0, 1])  # back axis still points at the camera
     (prim,) = scene_capture.capture_scene(plotter).primitives
     assert np.isfinite(prim.positions).all()
+
+
+def _molecule_actor():
+    """Atoms drawn the way Large System Viewer draws them."""
+    mol = vtk.vtkMolecule()
+    a = mol.AppendAtom(6, 0.0, 0.0, 0.0)
+    b = mol.AppendAtom(8, 1.2, 0.0, 0.0)
+    mol.AppendBond(a, b, 2)
+    mapper = vtk.vtkMoleculeMapper()
+    mapper.SetInputData(mol)
+    actor = vtk.vtkActor()
+    actor.SetMapper(mapper)
+    return actor
+
+
+def test_atoms_without_a_mesh_are_reported():
+    """A vtkMolecule has no polygons; the caller must learn that atoms are missing."""
+    box = _actor(vtk.vtkCubeSource())
+    scene = scene_capture.capture_scene(
+        FakePlotter({"box": box, "atoms": _molecule_actor()})
+    )
+    assert scene.atoms_left_out and scene.skipped == ["atoms"]
+    assert not scene_capture.capture_scene(FakePlotter({"box": box})).atoms_left_out
+    with pytest.raises(scene_capture.AtomsWithoutMeshError, match="Large System"):
+        scene_capture.capture_scene(FakePlotter({"atoms": _molecule_actor()}))

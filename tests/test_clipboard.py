@@ -28,3 +28,33 @@ def test_screenshot_failure_returns_none():
             raise RuntimeError("no render window")
 
     assert clipboard.screenshot_image(Broken()) is None
+
+
+@pytest.mark.parametrize(
+    "platform,owned,fails",
+    [
+        ("win32", False, True),
+        ("win32", True, False),
+        ("linux", False, False),
+    ],
+)
+def test_refused_clipboard_data_is_an_error(monkeypatch, platform, owned, fails):
+    """Qt only logs a refused OleSetClipboard, so ask whether the data is there."""
+    from PySide6 import QtWidgets
+
+    class FakeClipboard:
+        def setMimeData(self, mime):
+            pass
+
+        def ownsClipboard(self):
+            return owned
+
+    monkeypatch.setattr(
+        QtWidgets.QApplication, "clipboard", staticmethod(lambda: FakeClipboard())
+    )
+    monkeypatch.setattr(clipboard.sys, "platform", platform)
+    if fails:
+        with pytest.raises(RuntimeError, match="did not accept"):
+            clipboard.copy_to_clipboard(b"g", b"b")
+    else:
+        clipboard.copy_to_clipboard(b"g", b"b")
