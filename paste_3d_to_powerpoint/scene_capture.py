@@ -124,10 +124,18 @@ def _attach_mapped_colors(actor: Any, poly: Any) -> Optional[str]:
     # Map the surface actually exported, not the mapper input: for a volume
     # dataset the extracted surface has other cells (faces, not tetrahedra), so
     # colors mapped on the input would not line up and fall back to flat gray.
+    # PyVista turns on "interpolate before map" for its mappers. VTK then paints
+    # point scalars through a texture and MapScalars returns no colors at all, so
+    # switch it off for this call only; the 3D view must keep its own setting.
+    interpolate = mapper.GetInterpolateScalarsBeforeMapping()
     try:
-        colors = mapper.MapScalars(poly, 1.0)
-    except TypeError:
-        colors = mapper.MapScalars(1.0)
+        mapper.SetInterpolateScalarsBeforeMapping(0)
+        try:
+            colors = mapper.MapScalars(poly, 1.0)
+        except TypeError:
+            colors = mapper.MapScalars(1.0)
+    finally:
+        mapper.SetInterpolateScalarsBeforeMapping(interpolate)
     if colors is None or colors.GetNumberOfTuples() == 0:
         return None
     rgba = colors.NewInstance()
