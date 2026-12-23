@@ -101,6 +101,132 @@ def test_color_mapped_surface_keeps_vertex_colors():
     assert len(np.unique(prim.vertex_colors, axis=0)) > scene_capture.MAX_COLOR_GROUPS
 
 
+def _elevation_actor():
+    """A sphere colored by height through a lookup table, set up like PyVista does."""
+    sphere = vtk.vtkSphereSource()
+    sphere.SetThetaResolution(32)
+    sphere.SetPhiResolution(32)
+    elev = vtk.vtkElevationFilter()
+    elev.SetInputConnection(sphere.GetOutputPort())
+    elev.SetLowPoint(0, -0.5, 0)
+    elev.SetHighPoint(0, 0.5, 0)
+    elev.Update()
+    mapper = vtk.vtkPolyDataMapper()
+    mapper.SetInputData(elev.GetOutput())
+    mapper.SetScalarRange(0, 1)
+    mapper.InterpolateScalarsBeforeMappingOn()
+    actor = vtk.vtkActor()
+    actor.SetMapper(mapper)
+    actor.GetProperty().SetColor(0.5, 0.5, 0.5)
+    return actor
+
+
+def test_color_map_survives_interpolate_before_map():
+    """PyVista switches this flag on for every mesh; VTK then maps through a
+    texture, MapScalars returns None, and the surface came out in one flat color."""
+    actor = _elevation_actor()
+    (prim,) = scene_capture.capture_scene(FakePlotter({"iso": actor})).primitives
+    assert prim.vertex_colors is not None
+    assert len(prim.vertex_colors) == len(prim.positions)
+    low = prim.vertex_colors[prim.positions[:, 1].argmin()]
+    high = prim.vertex_colors[prim.positions[:, 1].argmax()]
+    # VTK's default table runs from red (low) to blue (high).
+    assert low[0] > 200 and low[2] < 50
+    assert high[2] > 200 and high[0] < 50
+    # The 3D view keeps drawing the way it did.
+    assert actor.GetMapper().GetInterpolateScalarsBeforeMapping() == 1
+
+
+def test_interpolate_before_map_is_restored_after_an_error():
+    class BrokenMapper:
+        flag = 1
+
+        def GetScalarVisibility(self):
+            return True
+
+        def GetInterpolateScalarsBeforeMapping(self):
+            return self.flag
+
+        def SetInterpolateScalarsBeforeMapping(self, value):
+            self.flag = value
+
+        def MapScalars(self, *_args):
+            assert self.flag == 0
+            raise RuntimeError("no colors")
+
+    mapper = BrokenMapper()
+    with pytest.raises(RuntimeError):
+        scene_capture._attach_mapped_colors(
+            SimpleNamespace(GetMapper=lambda: mapper), vtk.vtkPolyData()
+        )
+    assert mapper.flag == 1
+
+
+def test_lookup_table_opacity_and_nan_color_are_kept():
+    actor = _elevation_actor()
+    mapper = actor.GetMapper()
+    scalars = mapper.GetInput().GetPointData().GetScalars()
+    # The point on top gets no value; the lower half of the table is see-through.
+    ys = [mapper.GetInput().GetPoint(i)[1] for i in range(scalars.GetNumberOfTuples())]
+    scalars.SetValue(int(np.argmax(ys)), float("nan"))
+    table = vtk.vtkLookupTable()
+    table.SetNumberOfTableValues(256)
+    table.SetTableRange(0, 1)
+    for i in range(256):
+        table.SetTableValue(i, i / 255.0, 0.0, 0.0, 0.25 if i < 128 else 1.0)
+    table.SetNanColor(1.0, 0.0, 1.0, 1.0)
+    mapper.SetLookupTable(table)
+    (prim,) = scene_capture.capture_scene(FakePlotter({"iso": actor})).primitives
+    rgba = prim.vertex_colors
+    assert set(np.unique(rgba[:, 3])) == {64, 255}
+    assert tuple(rgba[prim.positions[:, 1].argmax()]) == (255, 0, 255, 255)
+    assert prim.is_transparent
+
+
+@pytest.mark.parametrize("scalars", ["point", "cell", "uint8", "rgb"])
+def test_colors_of_a_pyvista_mesh(scalars):
+    """The mapper add_mesh(..., scalars=, cmap=) uses, with PyVista's defaults."""
+    pv = pytest.importorskip("pyvista")
+    mesh = pv.Sphere()
+    above = mesh.points[:, 2] > 0
+    options = {"cmap": "bwr"}
+    if scalars == "point":
+        values = mesh.points[:, 2].copy()
+    elif scalars == "cell":
+        values = (mesh.cell_centers().points[:, 2] > 0).astype(float)
+    elif scalars == "uint8":
+        values = above.astype(np.uint8)
+    else:
+        values = np.zeros((mesh.n_points, 3), np.uint8)
+        values[above, 0] = 255
+        values[~above, 2] = 255
+        options = {"rgb": True}
+    mapper = pv.DataSetMapper(mesh)
+    mapper.set_scalars(values, "v", **options)
+    mapper.Update()  # the first render of the 3D view does this
+    actor = vtk.vtkActor()
+    actor.SetMapper(mapper)
+    actor.GetProperty().SetColor(0.0, 1.0, 0.0)
+    flag = mapper.GetInterpolateScalarsBeforeMapping()
+    # Bottom to top is up on the screen, so the poles can be told apart.
+    plotter = FakePlotter({"mesh": actor})
+    plotter.renderer.GetActiveCamera().SetPosition(10, 0, 0)
+    plotter.renderer.GetActiveCamera().SetViewUp(0, 0, 1)
+    prims = scene_capture.capture_scene(plotter).primitives
+    assert mapper.GetInterpolateScalarsBeforeMapping() == flag
+
+    def color_at(pick):
+        prim = pick(prims, key=lambda p: pick(p.positions[:, 1]))
+        if prim.vertex_colors is None:
+            return np.array(prim.color) * 255
+        values = prim.positions[:, 1]
+        return prim.vertex_colors[list(values).index(pick(values))]
+
+    bottom, top = color_at(min), color_at(max)
+    assert bottom[2] > 200 and bottom[0] < 50 and bottom[1] < 50
+    assert top[0] > 200 and top[2] < 50 and top[1] < 50
+
+
 def test_lines_become_tubes_scaled_to_screen_width():
     line = vtk.vtkLineSource()
     line.SetPoint1(-1, 0, 0)
